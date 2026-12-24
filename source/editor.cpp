@@ -22,7 +22,11 @@ namespace bbeditor {
 namespace {
 constexpr float kPi = 3.14159265358979323846f;
 constexpr int kEditorWidth = 1080;
-constexpr int kEditorHeight = 760;
+constexpr int kEditorHeight = 824;
+
+// Animated cat pads (0-based: pads 3, 6, 9, 12 and 15) — the only cats Meow triggers.
+constexpr int kAnimatedCatPads[] = {2, 5, 8, 11, 14};
+constexpr int kMeowVisualTicks = 28; // 28 x 50 ms = 1.4 s staggered meow sequence
 
 const CColor kBackground(13, 13, 18);
 const CColor kPanel(23, 23, 31);
@@ -600,6 +604,13 @@ public:
         invalid();
     }
 
+    // Meow only animates the five animated cat pads; the staggered audio
+    // triggers restart each pad's animation again as its meow starts.
+    void startMeow() {
+        for (int pad : kAnimatedCatPads) startAnimation(pad);
+        invalid();
+    }
+
     bool isCatBlasting() const { return catBlastActive_; }
 
     void flash(int pad) {
@@ -913,6 +924,42 @@ private:
     bool active_ = false;
 };
 
+class MeowButton : public CView {
+public:
+    MeowButton(const CRect& size, std::function<void()> onTrigger)
+    : CView(size), onTrigger_(std::move(onTrigger)) {}
+
+    CLASS_METHODS_NOCOPY(MeowButton, CView)
+
+    void setActive(bool active) {
+        if (active_ == active) return;
+        active_ = active;
+        invalid();
+    }
+
+    void draw(CDrawContext* context) override {
+        const CRect r = getViewSize();
+        context->setFillColor(active_ ? CColor(255, 188, 92) : CColor(72, 46, 20));
+        context->drawRect(r, kDrawFilled);
+        context->setFrameColor(active_ ? CColor(255, 246, 224) : CColor(255, 188, 92));
+        context->setLineWidth(active_ ? 3.f : 2.f);
+        context->drawRect(r, kDrawStroked);
+        context->setFont(fontBlast);
+        context->setFontColor(active_ ? CColor(26, 14, 6) : CColor(255, 224, 170));
+        context->drawString("MEOW", r, kCenterText);
+    }
+
+    void onMouseDownEvent(MouseDownEvent& event) override {
+        if (!event.buttonState.isLeft()) return;
+        if (onTrigger_) onTrigger_();
+        event.consumed = true;
+    }
+
+private:
+    std::function<void()> onTrigger_;
+    bool active_ = false;
+};
+
 class BackgroundView : public CView {
 public:
     BackgroundView(const CRect& size) : CView(size) { setMouseEnabled(false); }
@@ -934,9 +981,10 @@ public:
         context->drawString("Drag knobs vertically (Shift = fine, right-click = reset)",
                             CRect(680, 20, 1064, 38), kRightText);
 
-        const CRect padsPanel(16, 62, 464, 744);
+        const CRect padsPanel(16, 62, 464, 808);
         const CRect bodyPanel(474, 62, 1064, 280);
         const CRect transientPanel(474, 290, 1064, 520);
+        const CRect hotSauceAdjustPanel(474, 530, 1064, 584);
 
         auto panel = [&](const CRect& pr, const char* title, CColor accent) {
             context->setFillColor(kPanel);
@@ -952,13 +1000,21 @@ public:
         panel(bodyPanel, "BODY OSCILLATOR", kBodyAccent);
         panel(transientPanel, "TRANSIENT GENERATOR  (INDEPENDENT)", kTransientAccent);
 
+        // Hot Sauce adjustment panel: a plain frame around the horizontal fader
+        // (no label or readout text). The bottle artwork panel sits below it
+        // and is drawn entirely by HotSaucePanel.
+        context->setFillColor(kPanel);
+        context->drawRect(hotSauceAdjustPanel, kDrawFilled);
+        context->setFrameColor(kPanelBorder);
+        context->setLineWidth(1.f);
+        context->drawRect(hotSauceAdjustPanel, kDrawStroked);
+
         context->setFont(fontLabel);
         context->setFontColor(kDimText);
         context->drawString("OSC SHAPE", CRect(486, 90, 620, 106), kLeftText);
         context->drawString("OSC SHAPE", CRect(486, 318, 620, 334), kLeftText);
         context->drawString("NOISE TYPE", CRect(486, 362, 620, 378), kLeftText);
-        // The Hot Sauce panel is drawn entirely by HotSaucePanel (artwork + fader),
-        // and the pads info block is replaced by the CAT BLAST button.
+        // The pads info block is replaced by the MEOW and CAT BLAST buttons.
     }
 };
 
@@ -978,6 +1034,7 @@ CatBlasterEditor::~CatBlasterEditor() {
     hotPanel_ = nullptr;
     hotFader_ = nullptr;
     catBlastButton_ = nullptr;
+    meowButton_ = nullptr;
 }
 
 bool PLUGIN_API CatBlasterEditor::open(void* parent, const PlatformType& platformType) {
@@ -994,6 +1051,7 @@ void PLUGIN_API CatBlasterEditor::close() {
     hotPanel_ = nullptr;
     hotFader_ = nullptr;
     catBlastButton_ = nullptr;
+    meowButton_ = nullptr;
     if (frame) {
         frame->forget();
         frame = nullptr;
@@ -1016,7 +1074,7 @@ void CatBlasterEditor::buildUI() {
 
     frame->addView(new BackgroundView(CRect(0, 0, kEditorWidth, kEditorHeight)));
 
-    hotPanel_ = new HotSaucePanel(CRect(474, 530, 1064, 744));
+    hotPanel_ = new HotSaucePanel(CRect(474, 594, 1064, 808));
     frame->addView(hotPanel_);
 
     padGrid_ = new PadGrid(CRect(26, 82, 454, 506), [this](int pad, float velocity) {
@@ -1036,16 +1094,20 @@ void CatBlasterEditor::buildUI() {
         choiceButtons_.push_back(button);
     };
 
-    // Pad FX + master. Hot Sauce is a horizontal fader over the reactive
-    // bottle artwork (no label/readout text on the panel).
-    addKnob(CRect(30, 526, 170, 646), padParam(0, kFold), "Fold", kAccent);
-    addKnob(CRect(170, 526, 310, 646), padParam(0, kCrush), "Crush", kAccent);
-    addKnob(CRect(310, 526, 450, 646), pMasterVolume, "Master", kAccent);
-    hotFader_ = new HorizontalFader(CRect(494, 700, 1044, 730), controller, pHotSauce);
+    // Pad FX + master. Hot Sauce is a horizontal fader in its own panel below
+    // the Transient Generator; the bottle artwork panel beneath it is the
+    // reactive RMS meter (no label/readout text on either panel).
+    addKnob(CRect(30, 550, 170, 670), padParam(0, kFold), "Fold", kAccent);
+    addKnob(CRect(170, 550, 310, 670), padParam(0, kCrush), "Crush", kAccent);
+    addKnob(CRect(310, 550, 450, 670), pMasterVolume, "Master", kAccent);
+    hotFader_ = new HorizontalFader(CRect(494, 542, 1044, 572), controller, pHotSauce);
     frame->addView(hotFader_);
 
+    meowButton_ = new MeowButton(CRect(26, 686, 454, 726), [this]() { triggerMeow(); });
+    frame->addView(meowButton_);
+
     catBlastButton_ =
-        new CatBlastButton(CRect(26, 664, 454, 718), [this]() { triggerCatBlast(); });
+        new CatBlastButton(CRect(26, 734, 454, 782), [this]() { triggerCatBlast(); });
     frame->addView(catBlastButton_);
 
     // Body.
@@ -1116,6 +1178,21 @@ void CatBlasterEditor::triggerCatBlast() {
     if (sent == kResultTrue) ++pendingLocalCatBlasts_;
 }
 
+void CatBlasterEditor::triggerMeow() {
+    if (padGrid_) padGrid_->startMeow();
+    if (meowButton_) meowButton_->setActive(true);
+    meowVisualTicks_ = kMeowVisualTicks;
+    if (!controller) return;
+
+    auto* component = static_cast<ComponentBase*>(controller);
+    IMessage* message = component->allocateMessage();
+    if (!message) return;
+    message->setMessageID("CatBlasterMeow");
+    const tresult sent = component->sendMessage(message);
+    message->release();
+    if (sent == kResultTrue) ++pendingLocalMeows_;
+}
+
 void CatBlasterEditor::refreshControls() {
     if (!controller) return;
     for (auto* knob : knobs_) knob->syncFromController();
@@ -1159,6 +1236,33 @@ void CatBlasterEditor::refreshControls() {
             catBlastCounterValid_ = true;
             catBlastCounter_ = blastCounter;
         }
+
+        // Meow feedback counter: catches MIDI note 53 / host triggers. Local
+        // button clicks already started the visual, so consume the echo of
+        // those presses instead of restarting the sequence a tick later.
+        const uint16_t meowCounter = static_cast<uint16_t>(std::lround(
+            normalizedToPlain(pMeow, controller->getParamNormalized(pMeow))));
+        if (meowCounterValid_) {
+            const uint16_t diff = static_cast<uint16_t>(meowCounter - meowCounter_);
+            if (diff != 0) {
+                meowCounter_ = meowCounter;
+                int external = static_cast<int>(diff);
+                if (pendingLocalMeows_ > 0) {
+                    const int consumed = std::min(pendingLocalMeows_, external);
+                    pendingLocalMeows_ -= consumed;
+                    external -= consumed;
+                }
+                if (external > 0) {
+                    padGrid_->startMeow();
+                    meowVisualTicks_ = kMeowVisualTicks;
+                }
+            }
+        } else {
+            meowCounterValid_ = true;
+            meowCounter_ = meowCounter;
+        }
+        if (meowVisualTicks_ > 0) --meowVisualTicks_;
+        if (meowButton_) meowButton_->setActive(meowVisualTicks_ > 0);
 
         // Hot Sauce bottle stage follows the smoothed final-output RMS.
         const double outputLevel = normalizedToPlain(

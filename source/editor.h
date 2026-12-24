@@ -16,6 +16,7 @@ class PadGrid;
 class HotSaucePanel;
 class HorizontalFader;
 class CatBlastButton;
+class MeowButton;
 } // namespace bbeditor
 
 class CatBlasterEditor : public VSTGUIEditor {
@@ -34,6 +35,7 @@ private:
     void selectPad(int pad);
     void previewPad(int pad, float velocity);
     void triggerCatBlast();
+    void triggerMeow();
     void refreshControls();
 
     int selectedPad_ = 0;
@@ -43,11 +45,16 @@ private:
     bbeditor::HotSaucePanel* hotPanel_ = nullptr;
     bbeditor::HorizontalFader* hotFader_ = nullptr;
     bbeditor::CatBlastButton* catBlastButton_ = nullptr;
+    bbeditor::MeowButton* meowButton_ = nullptr;
 
     int hotStage_ = 0;
     bool catBlastCounterValid_ = false;
     uint16_t catBlastCounter_ = 0;
     int pendingLocalCatBlasts_ = 0;
+    int meowVisualTicks_ = 0;
+    bool meowCounterValid_ = false;
+    uint16_t meowCounter_ = 0;
+    int pendingLocalMeows_ = 0;
 };
 
 } // namespace Vst

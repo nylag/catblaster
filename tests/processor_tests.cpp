@@ -158,6 +158,7 @@ int main() {
     check(blastFlags == 0, "Cat Blast blocks are not flagged silent");
     check(findParam(out, pCatBlast, value) && plainValue(pCatBlast, value) == 1,
           "MIDI note 52 publishes Cat Blast counter = 1");
+    check(!findParam(out, pMeow, value), "MIDI note 52 does not publish a Meow counter");
     check(findParam(out, pOutputRms, value) && value > 0.2,
           "Cat Blast drives the output RMS meter up");
 
@@ -211,6 +212,66 @@ int main() {
     for (int i = 0; i < 200; ++i) runBlock(meterProc, 512, -1, meterOut); // ~2.1 s
     check(findParam(meterOut, pOutputRms, value) && value < 0.01,
           "output RMS returns near zero during silence");
+
+    // ------------------------------------------------------------------
+    std::printf("\n[3] Meow feedback (MIDI 53 + button message)\n");
+    auto meowProcStorage = std::make_unique<CatBlasterProcessor>();
+    CatBlasterProcessor& meowProc = *meowProcStorage;
+    check(meowProc.initialize(nullptr) == kResultTrue, "Meow processor initializes");
+    check(meowProc.setupProcessing(setup) == kResultTrue, "Meow processor setup succeeds");
+    meowProc.setActive(true);
+
+    ParameterChanges meowOut;
+    runBlock(meowProc, 512, -1, meowOut);
+    check(!findParam(meowOut, pMeow, value), "silent blocks publish no Meow counter");
+
+    meowOut.clearQueue();
+    uint64 meowFlags = ~static_cast<uint64>(0);
+    runBlock(meowProc, 512, 53, meowOut, &meowFlags);
+    check(meowFlags == 0, "Meow MIDI trigger blocks are not flagged silent");
+    check(findParam(meowOut, pMeow, value) && plainValue(pMeow, value) == 1,
+          "MIDI note 53 publishes Meow counter = 1");
+    check(!findParam(meowOut, pCatBlast, value), "MIDI note 53 does not trigger Cat Blast");
+
+    // The staggered cats enter over ~0.36 s and drive the output RMS meter.
+    double meowMeterPeak = 0.0;
+    bool meowBlocksNonSilent = true;
+    for (int i = 0; i < 60; ++i) { // ~0.64 s
+        meowOut.clearQueue();
+        uint64 flags = ~static_cast<uint64>(0);
+        runBlock(meowProc, 512, -1, meowOut, &flags);
+        if (flags != 0) meowBlocksNonSilent = false;
+        if (findParam(meowOut, pOutputRms, value)) {
+            meowMeterPeak = std::max(meowMeterPeak, value > 0.0 ? value : 0.0);
+        }
+    }
+    std::printf("    Meow output RMS meter peak = %.4f\n", meowMeterPeak);
+    check(meowBlocksNonSilent, "Meow blocks stay non-silent while cats meow");
+    check(meowMeterPeak > 0.1, "Meow drives the output RMS meter up");
+
+    meowOut.clearQueue();
+    runBlock(meowProc, 512, 53, meowOut);
+    check(findParam(meowOut, pMeow, value) && plainValue(pMeow, value) == 2,
+          "retriggering note 53 increments Meow counter = 2");
+
+    // Let the meow sequence finish and the meter decay back to silence.
+    meowOut.clearQueue();
+    for (int i = 0; i < 220; ++i) runBlock(meowProc, 512, -1, meowOut); // ~2.35 s
+    check(!findParam(meowOut, pMeow, value), "Meow counter stays stable after the sequence");
+    check(findParam(meowOut, pOutputRms, value) && value < 0.01,
+          "output RMS decays back to near zero after Meow");
+
+    // Editor button path: message -> processor -> same engine trigger.
+    HostMessage meowMessage;
+    meowMessage.setMessageID("CatBlasterMeow");
+    check(meowProc.notify(&meowMessage) == kResultTrue, "Meow button message is accepted");
+    meowOut.clearQueue();
+    uint64 meowButtonFlags = ~static_cast<uint64>(0);
+    runBlock(meowProc, 512, -1, meowOut, &meowButtonFlags);
+    check(meowButtonFlags == 0, "Meow button blocks are not flagged silent");
+    check(findParam(meowOut, pMeow, value) && plainValue(pMeow, value) == 3,
+          "Meow button message increments the same counter = 3");
+    meowProc.terminate();
 
     meterProc.terminate();
     blastProc.terminate();

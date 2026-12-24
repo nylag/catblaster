@@ -27,8 +27,9 @@ struct PadParams {
     float crush = 0.0f;
 };
 
-// Temporary per-slice modulation applied to transient generation during Cat Blast.
-// Derived from the stored pad parameters at render time, never written back to them.
+// Temporary per-slice modulation applied to transient generation during Cat Blast
+// or per-voice modulation during Meow. Derived from the stored pad parameters at
+// render time, never written back to them.
 struct TransientMod {
     bool active = false;
     float pitchMult = 1.0f;
@@ -37,6 +38,11 @@ struct TransientMod {
     float mix = -1.0f;  // < 0 keeps the pad parameter
     float shaping = -1.0f;
     float level = -1.0f;
+    // Direct overrides used by Meow (values <= 0 fall back to the fields above).
+    float pitchHz = -1.0f;
+    float cutoffHz = -1.0f;
+    float drive = -1.0f;
+    float envelope = -1.0f;
 };
 
 struct PadVoice {
@@ -62,10 +68,17 @@ struct PadVoice {
     int holdCounter = 0;
     float heldSample = 0.0f;
 
+    // MEOW: the transient generator and its shaping filter synthesize a meow
+    // for the five animated cat pads; the stored pad parameters are untouched.
+    bool meowActive = false;
+    float meowBaseFreq = 450.0f;
+    float meowDuration = 0.75f;
+
     void trigger(float velocityIn, float sampleRate);
     // Cat Blast helper: stretches (or restarts) the transient so the glitch has
     // transient material to shape. Does not modify the stored pad parameters.
     void extendTransient(int minTotalSamples);
+    void startMeow(float frequencyHz, float durationSeconds, float velocityIn, float sampleRate);
     float render(const WavetableBank& bank, float sampleRate, const TransientMod& mod = {});
     float nextWhite();
     float nextNoise(int type);
@@ -80,6 +93,10 @@ public:
     static constexpr float kHotCeiling = 0.95f; // -0.45 dBFS
     static constexpr float kActivityDecaySeconds = 0.25f;
     static constexpr float kCatBlastSeconds = 2.0f;
+    static constexpr float kMeowStaggerSeconds = 0.09f;
+    // The five animated cat pads (0-based: pads 3, 6, 9, 12, 15).
+    static constexpr int kMeowPadCount = 5;
+    static constexpr std::array<int, kMeowPadCount> kAnimatedPads = {2, 5, 8, 11, 14};
 
     void initialize(float sampleRate);
     void setParameter(ParamID id, double normalized);
@@ -87,6 +104,7 @@ public:
     void noteOn(int note, float velocity);
     void triggerPad(int pad, float velocity);
     void triggerCatBlast();
+    void triggerMeow();
     void allNotesOff();
     void render(float* left, float* right, int numSamples);
     int activeVoiceCount() const;
@@ -94,10 +112,20 @@ public:
     uint32_t triggerCount(int pad) const;
     uint32_t catBlastTriggerCount() const { return catBlastTriggerCount_; }
     bool catBlastActive() const { return catBlastActive_; }
+    uint32_t meowTriggerCount() const { return meowTriggerCount_; }
+    bool meowActive() const;
+    float lastMeowBasePitch() const { return meowLastBaseFreq_; }
     const WavetableBank& wavetables() const { return bank_; }
 
 private:
     static constexpr int kGlitchBufferSize = 8192; // power of two
+
+    struct MeowSlot {
+        int pad = 0;
+        float frequencyHz = 450.0f;
+        float durationSeconds = 0.75f;
+        float velocity = 0.9f;
+    };
 
     enum CatGlitchMode : int {
         kGlitchNormal = 0,
@@ -124,6 +152,8 @@ private:
     void beginCatBlastSlice();
     float processCatBlastSample(float x);
     float catRandom();
+    float meowRandom();
+    void triggerMeowSlot(int slot);
 
     std::array<PadVoice, kNumPads> pads_{};
     std::array<float, kNumPads> activity_{};
@@ -148,6 +178,14 @@ private:
     std::array<float, kGlitchBufferSize> glitchHistory_{};
     int glitchWrite_ = 0;
     std::array<float, kGlitchBufferSize> repeatBuffer_{};
+
+    // ---- Meow state (staggered synthesis on the animated cat pads) --------
+    std::array<MeowSlot, kMeowPadCount> meowSlots_{};
+    int meowNextSlot_ = kMeowPadCount;
+    int meowNextSlotSamples_ = 0;
+    uint32_t meowTriggerCount_ = 0; // survives initialize (editor feedback)
+    uint32_t meowRng_ = 0xACE1F00Du;
+    float meowLastBaseFreq_ = 450.0f;
 };
 
 } // namespace catblaster

@@ -178,8 +178,8 @@ int main() {
 
         engine.noteOn(kPadBaseNote, 1.f);
         check(engine.activeVoiceCount() == 1, "note 36 triggers pad 1");
-        engine.noteOn(kCatBlastNote + 1, 1.f);
-        check(engine.activeVoiceCount() == 1, "note above 52 is ignored");
+        engine.noteOn(kMeowNote + 1, 1.f);
+        check(engine.activeVoiceCount() == 1, "notes above 53 are ignored");
         engine.noteOn(kPadBaseNote + kNumPads - 1, 1.f);
         check(engine.activeVoiceCount() == 2, "note 51 triggers pad 16");
         engine.allNotesOff();
@@ -522,7 +522,7 @@ int main() {
     // ------------------------------------------------------------------
     std::printf("\n[11] Parameter table\n");
     {
-        check(kNumParams == 233, "parameter count is 233 (16 pads x 14 + master + hot sauce + activity + 4 trigger counters + output RMS + cat blast)");
+        check(kNumParams == 234, "parameter count is 234 (16 pads x 14 + master + hot sauce + activity + 4 trigger counters + output RMS + cat blast + meow)");
         bool valid = true;
         for (ParamID id = 0; id < kNumParams; ++id) {
             const auto& info = paramInfo(id);
@@ -640,8 +640,8 @@ int main() {
 
         engine.noteOn(kCatBlastNote, 0.f);
         check(engine.catBlastTriggerCount() == 1, "velocity-0 note 52 is ignored");
-        engine.noteOn(kCatBlastNote + 1, 1.f);
-        check(engine.catBlastTriggerCount() == 1, "notes above 52 are ignored");
+        engine.noteOn(kMeowNote + 1, 1.f);
+        check(engine.catBlastTriggerCount() == 1, "notes above 53 are ignored");
 
         // The blast renders a bounded, glitchy burst even with no input MIDI.
         Buffers burst(24000); // 0.5 s
@@ -705,6 +705,194 @@ int main() {
         check(rms(blasted.l) > 0.01f, "Cat Blast creates transient material for a silent pad");
         check(signChanges(blasted.l, 0, 2400) > 80,
               "Cat Blast transient is pitched/filtered up (dense zero crossings)");
+    }
+
+    // ------------------------------------------------------------------
+    std::printf("\n[15] Meow (MIDI 53 + animated cat pads synth meow)\n");
+    {
+        auto makeSilentParams = []() {
+            auto p = baseParams();
+            for (int pad = 0; pad < kNumPads; ++pad) {
+                setPad(p, pad, kBLevel, 0.0);
+                setPad(p, pad, kTLength, 0);
+                setPad(p, pad, kTLevel, 0.0);
+                setPad(p, pad, kFold, 0.0);
+                setPad(p, pad, kCrush, 0.0);
+            }
+            return p;
+        };
+
+        {
+            auto silentStorage = std::make_unique<DrumEngine>();
+            silentStorage->initialize(kSr);
+            silentStorage->setAllParameters(makeSilentParams());
+            Buffers silentNorm(2400);
+            silentStorage->triggerPad(2, 1.f);
+            silentStorage->render(silentNorm.l.data(), silentNorm.r.data(), 2400);
+            check(peak(silentNorm.l) < 1e-7f,
+                  "animated pad with silent parameters renders silence");
+        }
+
+        auto engineStorage = std::make_unique<DrumEngine>();
+        DrumEngine& engine = *engineStorage;
+        engine.initialize(kSr);
+        engine.setAllParameters(makeSilentParams());
+
+        check(kMeowNote == 53, "Meow is assigned to MIDI note 53");
+        engine.noteOn(kMeowNote, 1.f);
+        check(engine.meowTriggerCount() == 1, "note 53 triggers Meow");
+        check(engine.meowActive(), "Meow sequence becomes active");
+        check(engine.activeVoiceCount() == 0, "note 53 itself plays no voice yet");
+        check(engine.activityMask() == 0, "note 53 itself does not light a pad before rendering");
+        check(engine.catBlastTriggerCount() == 0, "note 53 does not trigger Cat Blast");
+        engine.noteOn(kMeowNote, 0.f);
+        check(engine.meowTriggerCount() == 1, "velocity-0 note 53 is ignored");
+        engine.noteOn(kMeowNote + 1, 1.f);
+        check(engine.meowTriggerCount() == 1, "notes above 53 are ignored");
+        engine.noteOn(kMeowNote, 1.f); // clean retrigger: exactly one sequence pending
+        check(engine.meowTriggerCount() == 2, "retriggering note 53 increments its counter");
+
+        const float basePitch = engine.lastMeowBasePitch();
+        check(basePitch >= 350.0f && basePitch <= 600.0f,
+              "random meow base pitch starts within 350..600 Hz");
+
+        // Render the whole staggered burst and check only the five animated pads
+        // were triggered, each once, in the 0..~1.3 s window.
+        Buffers seq(72000); // 1.5 s
+        engine.render(seq.l.data(), seq.r.data(), 72000);
+        check(!engine.meowActive(), "Meow sequence ends on its own within 1.5 s");
+        check(engine.activeVoiceCount() == 0, "all meow voices released after the sequence");
+        for (int pad = 0; pad < kNumPads; ++pad) {
+            const bool animated = pad == 2 || pad == 5 || pad == 8 || pad == 11 || pad == 14;
+            if (animated) {
+                check(engine.triggerCount(pad) == 1, "animated pad " + std::to_string(pad + 1) + " triggered once");
+            } else {
+                check(engine.triggerCount(pad) == 0, "non-animated pad " + std::to_string(pad + 1) + " untouched");
+            }
+        }
+        check(peak(seq.l) <= 1.0001f, "Meow output stays bounded within +/-1");
+        check(peak(seq.l) > 0.05f, "Meow is audible even with silent stored pad parameters");
+        check(rms(seq.l, 2400, 48000) > 0.005f, "Meow sequence carries sustained sound");
+        check(rms(seq.l, 0, 2400) > 1e-4f, "first meow cat starts immediately");
+
+        // Staggered onset: energy arrives in successive ~90 ms steps. Compare the
+        // first 60 ms with a window after all five cats have entered (~0.5 s).
+        const float earlyRms = rms(seq.l, 0, 2880);
+        const float fullRms = rms(seq.l, 24000, 28800);
+        check(fullRms > earlyRms, "staggered cats build up over time");
+
+        // Base pitch randomization covers both registers across bursts.
+        float minPitch = 10000.f, maxPitch = 0.f;
+        bool pitchesInRange = true;
+        for (int i = 0; i < 48; ++i) {
+            engine.triggerMeow();
+            const float f = engine.lastMeowBasePitch();
+            minPitch = std::min(minPitch, f);
+            maxPitch = std::max(maxPitch, f);
+            if (f < 350.0f || f > 600.0f) pitchesInRange = false;
+        }
+        check(pitchesInRange, "every randomized meow base pitch stays in 350..600 Hz");
+        check(minPitch < 430.0f && maxPitch > 520.0f,
+              "randomized base pitch sweeps lower and higher registers");
+
+        // Retriggering mid-sequence restarts the stagger from the first cat.
+        engine.allNotesOff();
+        auto retrig = std::make_unique<DrumEngine>();
+        retrig->initialize(kSr);
+        retrig->setAllParameters(makeSilentParams());
+        retrig->triggerMeow();
+        Buffers part(9600); // 0.2 s: cats at 0, 90 and 180 ms have started
+        retrig->render(part.l.data(), part.r.data(), 9600);
+        int started = 0;
+        for (int pad = 0; pad < kNumPads; ++pad) started += retrig->triggerCount(pad) > 0 ? 1 : 0;
+        check(started == 3, "0.2 s into the stagger three cats have fired");
+        check(retrig->meowActive(), "Meow is still active mid-sequence");
+        retrig->triggerMeow();
+        Buffers restart(9600);
+        retrig->render(restart.l.data(), restart.r.data(), 9600);
+        check(retrig->meowActive(), "retriggering Meow restarts the sequence");
+        int totalTriggers = 0;
+        for (int pad = 0; pad < kNumPads; ++pad) totalTriggers += retrig->triggerCount(pad);
+        check(totalTriggers == 6, "retrigger replays the stagger from the first cat");
+        Buffers rest(72000);
+        retrig->render(rest.l.data(), rest.r.data(), 72000);
+        check(!retrig->meowActive(), "restarted Meow sequence finishes");
+
+        // Stored pad parameters are untouched: a deterministic pad renders the
+        // same before and after a Meow burst.
+        auto makeCleanParams = []() {
+            auto p = baseParams();
+            setPad(p, 2, kBShape, kSine);
+            setPad(p, 2, kBPitch, 220);
+            setPad(p, 2, kBSweep, 0);
+            setPad(p, 2, kBDecay, 500);
+            setPad(p, 2, kBLevel, 0.8);
+            setPad(p, 2, kTLength, 15);
+            setPad(p, 2, kTShape, kSine);
+            setPad(p, 2, kTPitch, 1200);
+            setPad(p, 2, kTMix, 0.0);
+            setPad(p, 2, kTShaping, 0.4);
+            setPad(p, 2, kTLevel, 0.4);
+            setPad(p, 2, kFold, 0.0);
+            setPad(p, 2, kCrush, 0.0);
+            return p;
+        };
+        const auto cleanParams = makeCleanParams();
+        auto reference = std::make_unique<DrumEngine>();
+        reference->initialize(kSr);
+        reference->setAllParameters(cleanParams);
+        Buffers before(12000);
+        reference->triggerPad(2, 1.f);
+        reference->render(before.l.data(), before.r.data(), 12000);
+
+        auto meowEngine = std::make_unique<DrumEngine>();
+        meowEngine->initialize(kSr);
+        meowEngine->setAllParameters(cleanParams);
+        meowEngine->triggerMeow();
+        Buffers burst(96000); // 2 s full sequence
+        meowEngine->render(burst.l.data(), burst.r.data(), 96000);
+        check(!meowEngine->meowActive(), "Meow finished before parameter check");
+        Buffers after(12000);
+        meowEngine->triggerPad(2, 1.f);
+        meowEngine->render(after.l.data(), after.r.data(), 12000);
+        check(maxAbsDifference(before.l, after.l) < 1e-6f,
+              "Meow does not alter stored pad/transient parameters");
+        check(peak(before.l) > 0.05f && peak(after.l) > 0.05f,
+              "normal pad playback returns after Meow");
+
+        // Pitch contour and vowel envelope on a single PadVoice: the meow
+        // pitch rises toward ~30% then falls, while the envelope attacks,
+        // sustains and releases.
+        WavetableBank bank;
+        bank.initialize(kSr);
+        PadVoice voice;
+        voice.params = PadParams{};
+        voice.params.bodyLevel = 0.0f;
+        voice.params.fold = 0.0f;
+        voice.params.crush = 0.0f;
+        voice.rng = 0x2468ACE1u;
+        voice.startMeow(440.0f, 0.75f, 1.0f, kSr);
+        std::vector<float> meow(36000, 0.f);
+        for (int i = 0; i < 36000; ++i) meow[static_cast<size_t>(i)] = voice.render(bank, kSr);
+        check(!voice.active && !voice.meowActive, "single PadVoice meow ends at its duration");
+        auto crossings = [&](int from, int to) {
+            return signChanges(meow, from, to);
+        };
+        const int earlyZc = crossings(1200, 2160);   // ~25-45 ms, near base pitch
+        const int peakZc = crossings(11040, 12000);  // ~230-250 ms, rising peak (+4 st)
+        const int lateZc = crossings(32400, 33360);  // ~675-695 ms, falling tail (-5 st)
+        std::printf("    meow zero crossings early=%d peak=%d late=%d\n", earlyZc, peakZc, lateZc);
+        check(peakZc > earlyZc, "meow pitch rises into the middle of the sound");
+        check(peakZc > lateZc * 1.3, "meow pitch falls toward the end");
+        const float attackRms = rms(meow, 0, 480);        // first 10 ms (attack)
+        const float sustainRms = rms(meow, 9600, 14400);  // 200-300 ms (sustain)
+        const float tailRms = rms(meow, 34560, 36000);    // last 30 ms (release)
+        std::printf("    meow rms attack=%.4f sustain=%.4f tail=%.4f\n",
+                    attackRms, sustainRms, tailRms);
+        check(sustainRms > attackRms * 1.5f, "meow envelope has a soft attack");
+        check(sustainRms > tailRms * 3.0f, "meow envelope releases over the tail");
+        check(peak(meow) <= 0.35f, "single meow voice stays within its gain budget");
+        check(signChanges(meow, 0, 36000) > 250, "meow is a pitched tonal sound");
     }
 
     std::printf("\n%s (%d failures)\n", gFailures ? "TESTS FAILED" : "ALL TESTS PASSED", gFailures);

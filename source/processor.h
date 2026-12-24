@@ -71,9 +71,11 @@ private:
     std::atomic<uint32_t> previewWrite_{0};
     std::atomic<uint32_t> previewRead_{0};
     std::atomic<uint32_t> catBlastRequests_{0};
+    std::atomic<uint32_t> meowRequests_{0};
     uint16_t lastActivityMask_ = 0;
     std::array<uint16_t, catblaster::kNumTriggerParams> lastTriggerPack_{};
     uint16_t lastCatBlast_ = 0;
+    uint16_t lastMeow_ = 0;
     double sampleRate_ = 48000.0;
     double outputRms_ = 0.0;
     int32 lastOutputRms_ = -1;

@@ -106,6 +106,11 @@ tresult PLUGIN_API CatBlasterProcessor::notify(IMessage* message) {
         return kResultTrue;
     }
     if (message != nullptr && message->getMessageID() != nullptr &&
+        std::strcmp(message->getMessageID(), "CatBlasterMeow") == 0) {
+        meowRequests_.fetch_add(1, std::memory_order_release);
+        return kResultTrue;
+    }
+    if (message != nullptr && message->getMessageID() != nullptr &&
         std::strcmp(message->getMessageID(), "CatBlasterPadPreview") == 0) {
         if (IAttributeList* attributes = message->getAttributes()) {
             int64 pad = -1;
@@ -150,6 +155,8 @@ tresult PLUGIN_API CatBlasterProcessor::process(ProcessData& data) {
     // Cat Blast button presses arrive from the editor as messages.
     uint32_t blastRequests = catBlastRequests_.exchange(0, std::memory_order_acq_rel);
     while (blastRequests-- > 0) engine_.triggerCatBlast();
+    uint32_t meowRequests = meowRequests_.exchange(0, std::memory_order_acq_rel);
+    while (meowRequests-- > 0) engine_.triggerMeow();
 
     // Pad clicks arrive as controller messages: turn them into note-ons.
     PreviewEvent preview;
@@ -202,9 +209,10 @@ tresult PLUGIN_API CatBlasterProcessor::process(ProcessData& data) {
     std::stable_sort(timeline_.begin(), timeline_.end(),
                      [](const TimelineEvent& a, const TimelineEvent& b) { return a.offset < b.offset; });
 
-    // Cat Blast can make sound even with no voices or events yet (it schedules
-    // its own pad hits), so never flag a block as silent while it is active.
-    const bool activeAtStart = engine_.activeVoiceCount() > 0 || engine_.catBlastActive();
+    // Cat Blast and Meow can make sound even with no voices or events yet (they
+    // schedule their own pad hits), so never flag a block as silent while active.
+    const bool activeAtStart = engine_.activeVoiceCount() > 0 || engine_.catBlastActive() ||
+                               engine_.meowActive();
 
     float* outL = nullptr;
     float* outR = nullptr;
@@ -275,7 +283,8 @@ tresult PLUGIN_API CatBlasterProcessor::process(ProcessData& data) {
 
     if (data.numOutputs > 0) {
         const bool silent = !activeAtStart && engine_.activeVoiceCount() == 0 &&
-                            !engine_.catBlastActive() && timeline_.empty();
+                            !engine_.catBlastActive() && !engine_.meowActive() &&
+                            timeline_.empty();
         data.outputs[0].silenceFlags = silent ? ~static_cast<uint64>(0) : 0;
         if (silent && data.outputs[0].numChannels > 0) {
             if (data.symbolicSampleSize == kSample32 && data.outputs[0].channelBuffers32) {
@@ -338,6 +347,13 @@ tresult PLUGIN_API CatBlasterProcessor::process(ProcessData& data) {
     if (blastCounter != lastCatBlast_) {
         if (publishParam(pCatBlast, static_cast<ParamValue>(blastCounter) / 65535.0)) {
             lastCatBlast_ = blastCounter;
+        }
+    }
+
+    const uint16_t meowCounter = static_cast<uint16_t>(engine_.meowTriggerCount() & 0xFFFFu);
+    if (meowCounter != lastMeow_) {
+        if (publishParam(pMeow, static_cast<ParamValue>(meowCounter) / 65535.0)) {
+            lastMeow_ = meowCounter;
         }
     }
 

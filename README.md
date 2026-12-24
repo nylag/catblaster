@@ -9,7 +9,7 @@ generator** that fires at the start of the hit.
 ## The 16 pads
 
 - Pads map to MIDI notes **36–51** (pad 1 = note 36); MIDI note 52 triggers
-  **Cat Blast** (see below).
+  **Cat Blast** and MIDI note 53 triggers **Meow** (see below).
 - The grid is laid out like a drum machine: **pad 1 is bottom-left, pad 16 is top-right**.
 - **Click a pad to play it** and select it for editing; click height sets velocity.
   MIDI notes 36–51 trigger the same pads. (Pad clicks need the host to be
@@ -56,23 +56,24 @@ generator** that fires at the start of the hit.
 ## Master
 
 - **Master Volume**
-- **Hot Sauce** – a horizontal fader at the end of the chain (click the track
-  to jump, drag, Shift = fine, wheel, right-click = reset): a two-pass sine
-  wavefolder followed by an ultra limiter (instant attack, 120 ms release,
-  −0.45 dBFS ceiling). It distorts by folding instead of clipping and pins the
-  output to the ceiling, so turning it up fills the limit of destruction without
-  ever exceeding it. 0 % is an exact bypass.
+- **Hot Sauce** – a horizontal fader in its own adjustment panel directly below
+  the Transient Generator (click the track to jump, drag, Shift = fine, wheel,
+  right-click = reset): a two-pass sine wavefolder followed by an ultra limiter
+  (instant attack, 120 ms release, −0.45 dBFS ceiling). It distorts by folding
+  instead of clipping and pins the output to the ceiling, so turning it up fills
+  the limit of destruction without ever exceeding it. 0 % is an exact bypass.
 - Mod wheel (CC 1) controls Hot Sauce.
-- **Hot Sauce bottle artwork** – the panel has no drawn labels or readouts;
-  instead the `000.png`–`004.png` bottle stages react to the smoothed
-  **final-output RMS** (post master + Hot Sauce). `000.png` is the lowest stage
-  and `004.png` the hottest; silence returns to `000.png`. The processor
-  publishes the smoothed RMS as a read-only parameter for the editor.
+- **Hot Sauce bottle artwork** – the artwork panel sits below the adjustment
+  panel and has no drawn labels or readouts; instead the `000.png`–`004.png`
+  bottle stages react to the smoothed **final-output RMS** (post master + Hot
+  Sauce). `000.png` is the lowest stage and `004.png` the hottest; silence
+  returns to `000.png`. The processor publishes the smoothed RMS as a read-only
+  parameter for the editor.
 
 ## Cat Blast
 
-- **CAT BLAST** button at the bottom of the pads panel (replacing the old info
-  text), or **MIDI note 52** (velocity 0 is ignored, notes 53+ are ignored).
+- **CAT BLAST** button at the bottom of the pads panel, or **MIDI note 52**
+  (velocity 0 is ignored, note 53 is Meow and notes 54+ are ignored).
 - A 2-second global burst: all pads flash in changing colors and every animated
   cat pad loops for the duration.
 - The burst stutters, repeats, holds and folds the whole mix (randomized glitch
@@ -84,6 +85,29 @@ generator** that fires at the start of the hit.
   even without incoming MIDI.
 - Retriggering restarts / extends the 2-second burst. Stored pad, transient and
   FX parameters are never modified.
+
+## Meow
+
+- **MEOW** button directly above CAT BLAST in the pads panel, or **MIDI note 53**
+  (velocity 0 and notes 54+ are ignored). Notes 36–51 and 52 keep their pad and
+  Cat Blast functions.
+- Triggers **only the five animated cat pads** (pads 3, 6, 9, 12 and 15). They
+  fire as a **staggered meow sequence**, one cat every ~90 ms in a shuffled
+  order, so the five meows roll after each other.
+- Each burst picks a random base pitch per trigger, log-uniform between the
+  lower/realistic **~350 Hz** and the higher/cute **~600 Hz** register, with
+  ±50 cents of per-cat detune and a 650–900 ms meow length.
+- The **transient generator and its shaping filter** synthesize the meow: a
+  saw oscillator with a low brown-noise blend is driven through the shaping
+  lowpass with a rising-then-falling pitch contour (+4 semitones by ~30%, then
+  down to −5 semitones) and a low → bright → dark filter sweep, while the
+  vowel envelope gives a ~60 ms attack, sustain and a release over the last 30%.
+  The body oscillator is silenced for the meow and the per-pad Fold/Crush still
+  apply as usual.
+- Meow is audible even when the animated pads' stored body/transient levels are
+  zero, and stored pad/transient parameters are never modified. Non-animated
+  pads are unaffected, and the MEOW button stays lit while the sequence plays.
+- Retriggering restarts the whole staggered sequence.
 
 ## Pad artwork
 

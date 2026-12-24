@@ -14,6 +14,7 @@ using ParamID = uint32_t;
 constexpr int kNumPads = 16;
 constexpr int kPadBaseNote = 36; // pads are MIDI notes 36..51
 constexpr int kCatBlastNote = kPadBaseNote + kNumPads; // MIDI 52 = Cat Blast
+constexpr int kMeowNote = kCatBlastNote + 1;           // MIDI 53 = Meow
 constexpr int kNumPadParams = 14;
 
 enum PadParamIndex : int {
@@ -72,6 +73,7 @@ enum GlobalParam : ParamID {
     pPadTrigger3,
     pOutputRms,    // read-only UI meter: smoothed final-output RMS, 0..1
     pCatBlast,     // read-only UI counter: increments on every Cat Blast trigger
+    pMeow,         // read-only UI counter: increments on every Meow trigger
     kNumParams
 };
 
@@ -197,6 +199,7 @@ inline const ParamInfo& paramInfo(ParamID id) {
         }
         out[pOutputRms] = {"Output RMS", "Output RMS", "Master", kUnitGeneric, 0, 1, 0};
         out[pCatBlast] = {"Cat Blast", "Cat Blast", "Master", kUnitGeneric, 0, 65535, 0};
+        out[pMeow] = {"Meow", "Meow", "Master", kUnitGeneric, 0, 65535, 0};
 
         return out;
     }();

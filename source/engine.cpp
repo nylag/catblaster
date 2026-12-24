@@ -15,6 +15,7 @@ constexpr float kLn1000 = 6.9077553f; // ln(1000): -60 dB in one decay time
 void PadVoice::trigger(float velocityIn, float sampleRate) {
     velocity = std::clamp(velocityIn, 0.0f, 1.0f);
     active = true;
+    meowActive = false;
 
     bodyPhase = 0.0f;
     bodyEnv = 1.0f;
@@ -49,6 +50,29 @@ void PadVoice::extendTransient(int minTotalSamples) {
     }
 }
 
+void PadVoice::startMeow(float frequencyHz, float durationSeconds, float velocityIn, float sampleRate) {
+    velocity = std::clamp(velocityIn, 0.0f, 1.0f);
+    active = true;
+    meowActive = true;
+    meowBaseFreq = std::max(20.0f, frequencyHz);
+    meowDuration = std::max(0.05f, durationSeconds);
+
+    // The body oscillator is silenced: the meow is synthesized entirely by the
+    // transient generator and its shaping filter (using the voice's own state).
+    bodyEnv = 0.0f;
+    bodyPitchEnv = 0.0f;
+
+    transientPhase = 0.0f;
+    shapeLowpass = 0.0f;
+    transientSamplesTotal = std::max(1, static_cast<int>(std::lround(meowDuration * sampleRate)));
+    transientSamplesLeft = transientSamplesTotal;
+    pink0 = pink1 = pink2 = 0.0f;
+    brown = 0.0f;
+
+    holdCounter = 0;
+    heldSample = 0.0f;
+}
+
 float PadVoice::nextWhite() {
     rng ^= rng << 13;
     rng ^= rng >> 17;
@@ -74,11 +98,11 @@ float PadVoice::nextNoise(int type) {
 }
 
 float PadVoice::render(const WavetableBank& bank, float sampleRate, const TransientMod& mod) {
-    const bool modOn = mod.active;
+    const bool meowing = meowActive;
 
-    // ---- drum body oscillator -------------------------------------------
+    // ---- drum body oscillator (silenced while meowing) ------------------
     float body = 0.0f;
-    if (bodyEnv > kSilence) {
+    if (!meowing && bodyEnv > kSilence) {
         const float freq = std::clamp(
             params.bodyPitch * std::exp2(params.bodySweep * bodyPitchEnv / 12.0f),
             10.0f, sampleRate * 0.45f);
@@ -90,6 +114,8 @@ float PadVoice::render(const WavetableBank& bank, float sampleRate, const Transi
     }
 
     // ---- transient generator (independent osc + noise + shaping) --------
+    // Also the MEOW synth: during a meow the transient generator and its
+    // shaping filter are driven by a pitch/filter contour and a vowel envelope.
     float transient = 0.0f;
     if (transientSamplesLeft > 0) {
         const float progress = 1.0f - static_cast<float>(transientSamplesLeft) /
@@ -97,16 +123,76 @@ float PadVoice::render(const WavetableBank& bank, float sampleRate, const Transi
         float env = 1.0f - progress;
         env *= env;
 
-        // Cat Blast modulates the transient generation parameters for this
-        // slice only; the stored PadParams are never modified.
-        const int shape = (modOn && mod.shape >= 0) ? mod.shape : params.transientShape;
-        const int noiseType = (modOn && mod.noise >= 0) ? mod.noise : params.transientNoise;
-        const float pitchMult = (modOn && mod.pitchMult > 0.0f) ? mod.pitchMult : 1.0f;
-        const float mixAmount = (modOn && mod.mix >= 0.0f) ? mod.mix : params.transientMix;
-        const float shaping = (modOn && mod.shaping >= 0.0f) ? mod.shaping : params.transientShaping;
-        const float level = (modOn && mod.level >= 0.0f) ? mod.level : params.transientLevel;
+        TransientMod meowMod;
+        const TransientMod* activeMod = &mod;
+        bool modOn = mod.active;
+        if (meowing) {
+            // Pitch contour: rises ~+4 semitones by 30%, then falls to -5 by
+            // the end ("mee-ow"). Filter brightness sweeps low -> bright -> dark
+            // around the base pitch (1.2x -> 5x -> 1.8x).
+            const float riseT = std::clamp(progress / 0.30f, 0.0f, 1.0f);
+            const float rise = riseT * riseT * (3.0f - 2.0f * riseT);
+            const float fallT = std::clamp((progress - 0.30f) / 0.70f, 0.0f, 1.0f);
+            const float fall = fallT * fallT * (3.0f - 2.0f * fallT);
+            const float semitones = 4.0f * rise - 9.0f * fall;
 
-        const float freq = std::clamp(params.transientPitch * pitchMult, 20.0f, sampleRate * 0.45f);
+            float brightness;
+            if (progress < 0.35f) {
+                float b = progress / 0.35f;
+                b = b * b * (3.0f - 2.0f * b);
+                brightness = 1.2f + 3.8f * b;
+            } else {
+                float b = (progress - 0.35f) / 0.65f;
+                b = b * b * (3.0f - 2.0f * b);
+                brightness = 5.0f - 3.2f * b;
+            }
+
+            // Vowel envelope: 60 ms attack, sustain, release over the last 30%.
+            const float attackFrac =
+                std::min(0.5f, 60.0f / (1000.0f * std::max(0.05f, meowDuration)));
+            float vowelEnv;
+            if (progress < attackFrac) {
+                const float a = progress / attackFrac;
+                vowelEnv = a * a * (3.0f - 2.0f * a);
+            } else if (progress < 0.70f) {
+                vowelEnv = 1.0f;
+            } else {
+                const float r = std::clamp((1.0f - progress) / 0.30f, 0.0f, 1.0f);
+                vowelEnv = r * r * (3.0f - 2.0f * r);
+            }
+
+            meowMod = TransientMod{};
+            meowMod.active = true;
+            meowMod.pitchHz = std::clamp(
+                meowBaseFreq * std::exp2(semitones / 12.0f), 20.0f, sampleRate * 0.45f);
+            meowMod.cutoffHz = std::clamp(
+                meowMod.pitchHz * brightness, 20.0f, sampleRate * 0.45f);
+            meowMod.shape = kSaw;
+            meowMod.noise = kBrown;
+            meowMod.mix = 0.10f;
+            meowMod.drive = 2.2f;
+            meowMod.envelope = vowelEnv;
+            meowMod.level = 0.24f;
+            activeMod = &meowMod;
+            modOn = true;
+        }
+
+        // Cat Blast (or Meow) modulates the transient generation parameters for
+        // this sample only; the stored PadParams are never modified.
+        const TransientMod& m = *activeMod;
+        const int shape = (modOn && m.shape >= 0) ? m.shape : params.transientShape;
+        const int noiseType = (modOn && m.noise >= 0) ? m.noise : params.transientNoise;
+        const float pitchMult = (modOn && m.pitchMult > 0.0f) ? m.pitchMult : 1.0f;
+        const float mixAmount = (modOn && m.mix >= 0.0f) ? m.mix : params.transientMix;
+        const float shaping = (modOn && m.shaping >= 0.0f) ? m.shaping : params.transientShaping;
+        const float level = (modOn && m.level >= 0.0f) ? m.level : params.transientLevel;
+
+        float freq;
+        if (modOn && m.pitchHz > 0.0f) {
+            freq = std::clamp(m.pitchHz, 20.0f, sampleRate * 0.45f);
+        } else {
+            freq = std::clamp(params.transientPitch * pitchMult, 20.0f, sampleRate * 0.45f);
+        }
         const float osc = bank.sample(shape, transientPhase, freq);
         transientPhase += freq / sampleRate;
         transientPhase -= std::floor(transientPhase);
@@ -115,16 +201,27 @@ float PadVoice::render(const WavetableBank& bank, float sampleRate, const Transi
         const float mixed = osc * (1.0f - mixAmount) + noise * mixAmount;
 
         // Shaping: one-pole tone (200 Hz .. 18 kHz) followed by progressive drive.
-        const float cutoff = 200.0f * std::exp2(shaping * 6.4918531f);
+        float cutoff;
+        if (modOn && m.cutoffHz > 0.0f) {
+            cutoff = std::clamp(m.cutoffHz, 20.0f, sampleRate * 0.45f);
+        } else {
+            cutoff = 200.0f * std::exp2(shaping * 6.4918531f);
+        }
         const float a = 1.0f - std::exp(-kTwoPi * cutoff / sampleRate);
         shapeLowpass += a * (mixed - shapeLowpass);
-        const float drive = 1.0f + shaping * 4.0f;
-        transient = std::tanh(shapeLowpass * drive) * env * level;
+        const float drive = (modOn && m.drive >= 0.0f) ? m.drive : (1.0f + shaping * 4.0f);
+        const float sampleEnv = (modOn && m.envelope >= 0.0f) ? m.envelope : env;
+        transient = std::tanh(shapeLowpass * drive) * sampleEnv * level;
 
         --transientSamplesLeft;
     }
 
-    if (bodyEnv < kSilence && transientSamplesLeft <= 0) active = false;
+    if (meowing && transientSamplesLeft <= 0) {
+        meowActive = false;
+        active = false;
+    } else if (!meowing && bodyEnv < kSilence && transientSamplesLeft <= 0) {
+        active = false;
+    }
 
     float x = (body + transient) * velocity;
 
@@ -188,6 +285,14 @@ void DrumEngine::initialize(float sampleRate) {
     repeatBuffer_.fill(0.0f);
     glitchWrite_ = 0;
 
+    // Meow runtime state resets, but meowTriggerCount_ survives so the editor's
+    // trigger baseline stays consistent across a sample-rate change.
+    meowSlots_.fill(MeowSlot{});
+    meowNextSlot_ = kMeowPadCount;
+    meowNextSlotSamples_ = 0;
+    meowRng_ = 0xACE1F00Du;
+    meowLastBaseFreq_ = 450.0f;
+
     ParamValues defaults;
     setAllParameters(defaults);
 }
@@ -242,6 +347,10 @@ void DrumEngine::noteOn(int note, float velocity) {
         if (velocity > 0.0f) triggerCatBlast();
         return;
     }
+    if (note == kMeowNote) {
+        if (velocity > 0.0f) triggerMeow();
+        return;
+    }
     const int pad = note - kPadBaseNote;
     if (pad < 0 || pad >= kNumPads) return;
     if (velocity <= 0.0f) return; // ignore note-off-as-zero-velocity
@@ -279,8 +388,65 @@ void DrumEngine::triggerCatBlast() {
     }
 }
 
+void DrumEngine::triggerMeow() {
+    ++meowTriggerCount_;
+    meowRng_ ^= 0x9E3779B9u * (meowTriggerCount_ | 1u);
+    if (meowRng_ == 0) meowRng_ = 0xACE1F00Du;
+
+    // Random base pitch per burst, log-uniform between the lower/realistic
+    // (~350 Hz) and higher/cute (~600 Hz) meow registers.
+    const float r = meowRandom();
+    float base = std::exp(std::log(350.0f) + r * (std::log(600.0f) - std::log(350.0f)));
+    base = std::clamp(base, 350.0f, 600.0f);
+    meowLastBaseFreq_ = base;
+
+    // Shuffle the five animated cat pads so the staggered order varies.
+    std::array<int, kMeowPadCount> order = kAnimatedPads;
+    for (int i = kMeowPadCount - 1; i > 0; --i) {
+        const int j = static_cast<int>(meowRandom() * static_cast<float>(i + 1)) % (i + 1);
+        std::swap(order[static_cast<size_t>(i)], order[static_cast<size_t>(j)]);
+    }
+    for (int i = 0; i < kMeowPadCount; ++i) {
+        MeowSlot& slot = meowSlots_[static_cast<size_t>(i)];
+        slot.pad = order[static_cast<size_t>(i)];
+        const float cents = -50.0f + 100.0f * meowRandom();
+        slot.frequencyHz = base * std::exp2(cents / 1200.0f);
+        slot.durationSeconds = 0.65f + 0.25f * meowRandom();
+        slot.velocity = 0.9f;
+    }
+    meowNextSlot_ = 0;
+    meowNextSlotSamples_ = 0;
+}
+
+float DrumEngine::meowRandom() {
+    meowRng_ ^= meowRng_ << 13;
+    meowRng_ ^= meowRng_ >> 17;
+    meowRng_ ^= meowRng_ << 5;
+    return static_cast<float>(meowRng_ & 0x00FFFFFFu) / 16777216.0f;
+}
+
+void DrumEngine::triggerMeowSlot(int slot) {
+    if (slot < 0 || slot >= kMeowPadCount) return;
+    const MeowSlot& ms = meowSlots_[static_cast<size_t>(slot)];
+    auto& voice = pads_[static_cast<size_t>(ms.pad)];
+    voice.startMeow(ms.frequencyHz, ms.durationSeconds, ms.velocity, sampleRate_);
+    activity_[static_cast<size_t>(ms.pad)] = 1.0f;
+    ++triggerCounts_[static_cast<size_t>(ms.pad)];
+}
+
+bool DrumEngine::meowActive() const {
+    if (meowNextSlot_ < kMeowPadCount) return true;
+    for (int pad : kAnimatedPads) {
+        const auto& voice = pads_[static_cast<size_t>(pad)];
+        if (voice.active && voice.meowActive) return true;
+    }
+    return false;
+}
+
 void DrumEngine::allNotesOff() {
     for (auto& pad : pads_) pad.active = false;
+    meowNextSlot_ = kMeowPadCount;
+    meowNextSlotSamples_ = 0;
 }
 
 float DrumEngine::catRandom() {
@@ -448,6 +614,18 @@ void DrumEngine::render(float* left, float* right, int numSamples) {
 
             if (catBlastSliceSamplesLeft_ <= 0) beginCatBlastSlice();
             --catBlastSliceSamplesLeft_;
+        }
+
+        // Meow: staggered triggers across the five animated cat pads.
+        if (meowNextSlot_ < kMeowPadCount) {
+            if (meowNextSlotSamples_ <= 0) {
+                triggerMeowSlot(meowNextSlot_);
+                ++meowNextSlot_;
+                meowNextSlotSamples_ = std::max(
+                    1, static_cast<int>(std::lround(kMeowStaggerSeconds * sampleRate_)));
+            } else {
+                --meowNextSlotSamples_;
+            }
         }
 
         TransientMod mod;

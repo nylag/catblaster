@@ -1,0 +1,12 @@
+# Build output
+/build/
+/out/
+
+# Visual Studio / IDE state
+.vs/
+*.user
+*.suo
+*.VC.db
+*.VC.opendb
+*.sdf
+*.aps

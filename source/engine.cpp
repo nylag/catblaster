@@ -172,7 +172,7 @@ float PadVoice::render(const WavetableBank& bank, float sampleRate, const Transi
             meowMod.mix = 0.10f;
             meowMod.drive = 2.2f;
             meowMod.envelope = vowelEnv;
-            meowMod.level = 0.24f;
+            meowMod.level = 0.20f;
             activeMod = &meowMod;
             modOn = true;
         }
@@ -411,7 +411,9 @@ void DrumEngine::triggerMeow() {
         slot.pad = order[static_cast<size_t>(i)];
         const float cents = -50.0f + 100.0f * meowRandom();
         slot.frequencyHz = base * std::exp2(cents / 1200.0f);
-        slot.durationSeconds = 0.65f + 0.25f * meowRandom();
+        // Long drawl: 1.3 .. 1.8 s per cat (the pitch/filter contour stretches
+        // proportionally with the duration, so the meow sounds slower).
+        slot.durationSeconds = 1.30f + 0.50f * meowRandom();
         slot.velocity = 0.9f;
     }
     meowNextSlot_ = 0;

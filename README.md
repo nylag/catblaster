@@ -68,7 +68,10 @@ generator** that fires at the start of the hit.
   bottle stages react to the smoothed **final-output RMS** (post master + Hot
   Sauce). `000.png` is the lowest stage and `004.png` the hottest; silence
   returns to `000.png`. The processor publishes the smoothed RMS as a read-only
-  parameter for the editor.
+  parameter for the editor, using a soft `1 − e^(−rms / 0.2)` response with a
+  short ~120 ms release: quiet hits stay in the low stages, normal full-velocity
+  hits sit mid-scale (stages 2–3), and the top stage is reserved for genuinely
+  hot, sustained output such as stacked global effects or Hot Sauce maxed.
 
 ## Cat Blast
 
@@ -96,12 +99,14 @@ generator** that fires at the start of the hit.
   order, so the five meows roll after each other.
 - Each burst picks a random base pitch per trigger, log-uniform between the
   lower/realistic **~350 Hz** and the higher/cute **~600 Hz** register, with
-  ±50 cents of per-cat detune and a 650–900 ms meow length.
+  ±50 cents of per-cat detune and a 1300–1800 ms meow length. With the ~90 ms
+  stagger the full sequence lasts about **1.7–2.2 seconds**.
 - The **transient generator and its shaping filter** synthesize the meow: a
   saw oscillator with a low brown-noise blend is driven through the shaping
   lowpass with a rising-then-falling pitch contour (+4 semitones by ~30%, then
   down to −5 semitones) and a low → bright → dark filter sweep, while the
   vowel envelope gives a ~60 ms attack, sustain and a release over the last 30%.
+  The pitch/filter contour stretches with the longer duration for a slow drawl.
   The body oscillator is silenced for the meow and the per-pad Fold/Crush still
   apply as usual.
 - Meow is audible even when the animated pads' stored body/transient levels are

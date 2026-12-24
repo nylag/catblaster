@@ -26,7 +26,7 @@ constexpr int kEditorHeight = 824;
 
 // Animated cat pads (0-based: pads 3, 6, 9, 12 and 15) — the only cats Meow triggers.
 constexpr int kAnimatedCatPads[] = {2, 5, 8, 11, 14};
-constexpr int kMeowVisualTicks = 28; // 28 x 50 ms = 1.4 s staggered meow sequence
+constexpr int kMeowVisualTicks = 44; // 44 x 50 ms = 2.2 s staggered meow sequence
 
 const CColor kBackground(13, 13, 18);
 const CColor kPanel(23, 23, 31);

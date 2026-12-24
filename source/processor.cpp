@@ -15,9 +15,13 @@ using namespace catblaster;
 
 namespace {
 // Smoothed final-output RMS meter (drives the Hot Sauce bottle artwork).
+// The soft response curve keeps typical hits in the middle bottle stages and
+// reserves the top stage for genuinely hot, sustained output (instead of
+// saturating the meter on every moderate hit). A short release lets the
+// artwork fall back between hits.
 constexpr double kOutputRmsReference = 0.20;
 constexpr double kOutputRmsAttackSeconds = 0.012;
-constexpr double kOutputRmsReleaseSeconds = 0.20;
+constexpr double kOutputRmsReleaseSeconds = 0.12;
 } // namespace
 
 CatBlasterProcessor::CatBlasterProcessor()
@@ -271,7 +275,10 @@ tresult PLUGIN_API CatBlasterProcessor::process(ProcessData& data) {
             sumSquares += l * l + r * r;
         }
         const double blockRms = std::sqrt(sumSquares / (2.0 * numSamples));
-        const double target = std::clamp(blockRms / kOutputRmsReference, 0.0, 1.0);
+        // Soft squeeze: 1 - exp(-rms / 0.20) spreads loud output across the
+        // upper stages so the bottle is no longer pegged at the top stage.
+        const double ratio = std::clamp(blockRms / kOutputRmsReference, 0.0, 4.0);
+        const double target = 1.0 - std::exp(-ratio);
         const double seconds = static_cast<double>(numSamples) / sampleRate_;
         if (seconds > 0.0) {
             const double tau =

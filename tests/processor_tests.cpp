@@ -40,7 +40,8 @@ static uint16_t plainValue(ParamID id, double normalized) {
 }
 
 static void runBlock(CatBlasterProcessor& proc, int frames, int notePitch,
-                     ParameterChanges& out, uint64* silenceFlagsOut = nullptr) {
+                     ParameterChanges& out, uint64* silenceFlagsOut = nullptr,
+                     ParameterChanges* inParams = nullptr) {
     EventList events;
     if (notePitch >= 0) {
         Event event{};
@@ -65,6 +66,7 @@ static void runBlock(CatBlasterProcessor& proc, int frames, int notePitch,
     data.numOutputs = 1;
     data.outputs = &bus;
     data.inputEvents = &events;
+    data.inputParameterChanges = inParams;
     data.outputParameterChanges = &out;
     proc.process(data);
     if (silenceFlagsOut) *silenceFlagsOut = bus.silenceFlags;
@@ -254,9 +256,9 @@ int main() {
     check(findParam(meowOut, pMeow, value) && plainValue(pMeow, value) == 2,
           "retriggering note 53 increments Meow counter = 2");
 
-    // Let the meow sequence finish and the meter decay back to silence.
+    // Let the longer (~2.2 s) meow sequence finish and the meter decay to silence.
     meowOut.clearQueue();
-    for (int i = 0; i < 220; ++i) runBlock(meowProc, 512, -1, meowOut); // ~2.35 s
+    for (int i = 0; i < 300; ++i) runBlock(meowProc, 512, -1, meowOut); // ~3.2 s
     check(!findParam(meowOut, pMeow, value), "Meow counter stays stable after the sequence");
     check(findParam(meowOut, pOutputRms, value) && value < 0.01,
           "output RMS decays back to near zero after Meow");
@@ -272,6 +274,66 @@ int main() {
     check(findParam(meowOut, pMeow, value) && plainValue(pMeow, value) == 3,
           "Meow button message increments the same counter = 3");
     meowProc.terminate();
+
+    // ------------------------------------------------------------------
+    std::printf("\n[4] Hot Sauce bottle meter distribution\n");
+    auto bottleProcStorage = std::make_unique<CatBlasterProcessor>();
+    CatBlasterProcessor& bottleProc = *bottleProcStorage;
+    check(bottleProc.initialize(nullptr) == kResultTrue, "bottle processor initializes");
+    check(bottleProc.setupProcessing(setup) == kResultTrue, "bottle processor setup succeeds");
+    bottleProc.setActive(true);
+
+    ParameterChanges bottleOut;
+    double hitPeak = 0.0;
+    runBlock(bottleProc, 512, 36, bottleOut); // full-velocity factory pad 1
+    for (int i = 0; i < 12; ++i) { // ~0.14 s
+        if (findParam(bottleOut, pOutputRms, value)) hitPeak = std::max(hitPeak, value);
+        bottleOut.clearQueue();
+        runBlock(bottleProc, 512, -1, bottleOut);
+    }
+    std::printf("    single full-velocity hit meter peak = %.4f\n", hitPeak);
+    check(hitPeak >= 0.35 && hitPeak < 0.82,
+          "single full-velocity hit peaks mid-scale (below the top bottle stage)");
+
+    // Cat Blast: a global pile-up should push well above a single hit.
+    bottleOut.clearQueue();
+    runBlock(bottleProc, 512, 52, bottleOut);
+    double blastPeak = 0.0;
+    for (int i = 0; i < 80; ++i) { // ~0.85 s
+        if (findParam(bottleOut, pOutputRms, value)) blastPeak = std::max(blastPeak, value);
+        bottleOut.clearQueue();
+        runBlock(bottleProc, 512, -1, bottleOut);
+    }
+    std::printf("    Cat Blast meter peak = %.4f\n", blastPeak);
+    check(blastPeak > hitPeak + 0.1, "Cat Blast drives the bottle higher than a single hit");
+    check(blastPeak > 0.7, "Cat Blast reaches the upper bottle stages");
+
+    // Let Cat Blast and the meter fully settle before the Hot Sauce test.
+    for (int i = 0; i < 300; ++i) { // ~3.2 s
+        bottleOut.clearQueue();
+        runBlock(bottleProc, 512, -1, bottleOut);
+    }
+
+    // Hot Sauce maxed: the loudest sustained case should pin the top stage.
+    ParameterChanges hotIn;
+    int32 hotQueueIndex = 0;
+    IParamValueQueue* hotQueue = hotIn.addParameterData(pHotSauce, hotQueueIndex);
+    int32 hotPointIndex = 0;
+    const double hotMax = plainToNormalized(pHotSauce, 1.0);
+    check(hotQueue != nullptr &&
+              hotQueue->addPoint(0, hotMax, hotPointIndex) == kResultTrue,
+          "Hot Sauce parameter change is queued");
+    bottleOut.clearQueue();
+    runBlock(bottleProc, 512, 36, bottleOut, nullptr, &hotIn);
+    double hotPeak = 0.0;
+    for (int i = 0; i < 40; ++i) { // ~0.43 s
+        if (findParam(bottleOut, pOutputRms, value)) hotPeak = std::max(hotPeak, value);
+        bottleOut.clearQueue();
+        runBlock(bottleProc, 512, -1, bottleOut);
+    }
+    std::printf("    Hot Sauce maxed meter peak = %.4f\n", hotPeak);
+    check(hotPeak > 0.82, "Hot Sauce maxed pins the top bottle stage");
+    bottleProc.terminate();
 
     meterProc.terminate();
     blastProc.terminate();

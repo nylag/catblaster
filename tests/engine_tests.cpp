@@ -756,12 +756,19 @@ int main() {
         check(basePitch >= 350.0f && basePitch <= 600.0f,
               "random meow base pitch starts within 350..600 Hz");
 
-        // Render the whole staggered burst and check only the five animated pads
-        // were triggered, each once, in the 0..~1.3 s window.
-        Buffers seq(72000); // 1.5 s
-        engine.render(seq.l.data(), seq.r.data(), 72000);
-        check(!engine.meowActive(), "Meow sequence ends on its own within 1.5 s");
+        // Render the whole staggered burst: each cat now meows ~2x longer
+        // (1.3..1.8 s, staggered 90 ms => the sequence lasts ~1.7..2.2 s).
+        Buffers seqEarly(48000); // 1.0 s
+        engine.render(seqEarly.l.data(), seqEarly.r.data(), 48000);
+        check(engine.meowActive(), "longer meow sequence is still active after 1.0 s");
+
+        Buffers seqLate(72000); // 1.5 s more (2.5 s total)
+        engine.render(seqLate.l.data(), seqLate.r.data(), 72000);
+        check(!engine.meowActive(), "Meow sequence ends on its own within 2.5 s");
         check(engine.activeVoiceCount() == 0, "all meow voices released after the sequence");
+        Buffers seq(120000);
+        std::copy(seqEarly.l.begin(), seqEarly.l.end(), seq.l.begin());
+        std::copy(seqLate.l.begin(), seqLate.l.end(), seq.l.begin() + 48000);
         for (int pad = 0; pad < kNumPads; ++pad) {
             const bool animated = pad == 2 || pad == 5 || pad == 8 || pad == 11 || pad == 14;
             if (animated) {
@@ -770,6 +777,7 @@ int main() {
                 check(engine.triggerCount(pad) == 0, "non-animated pad " + std::to_string(pad + 1) + " untouched");
             }
         }
+        std::printf("    meow sequence peak = %.4f\n", peak(seq.l));
         check(peak(seq.l) <= 1.0001f, "Meow output stays bounded within +/-1");
         check(peak(seq.l) > 0.05f, "Meow is audible even with silent stored pad parameters");
         check(rms(seq.l, 2400, 48000) > 0.005f, "Meow sequence carries sustained sound");
@@ -814,8 +822,8 @@ int main() {
         int totalTriggers = 0;
         for (int pad = 0; pad < kNumPads; ++pad) totalTriggers += retrig->triggerCount(pad);
         check(totalTriggers == 6, "retrigger replays the stagger from the first cat");
-        Buffers rest(72000);
-        retrig->render(rest.l.data(), rest.r.data(), 72000);
+        Buffers rest(120000); // 2.5 s: restarted 1.3..1.8 s meows all finish
+        retrig->render(rest.l.data(), rest.r.data(), 120000);
         check(!retrig->meowActive(), "restarted Meow sequence finishes");
 
         // Stored pad parameters are untouched: a deterministic pad renders the
@@ -849,8 +857,8 @@ int main() {
         meowEngine->initialize(kSr);
         meowEngine->setAllParameters(cleanParams);
         meowEngine->triggerMeow();
-        Buffers burst(96000); // 2 s full sequence
-        meowEngine->render(burst.l.data(), burst.r.data(), 96000);
+        Buffers burst(120000); // 2.5 s full sequence
+        meowEngine->render(burst.l.data(), burst.r.data(), 120000);
         check(!meowEngine->meowActive(), "Meow finished before parameter check");
         Buffers after(12000);
         meowEngine->triggerPad(2, 1.f);

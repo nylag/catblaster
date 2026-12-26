@@ -1,3 +1,4 @@
+<img width="1081" height="883" alt="Catblaster" src="https://github.com/user-attachments/assets/3ad00e20-4b90-47ba-ab0b-a1da5950f702" />
 # CatBlaster
 
 A 16-pad drum synthesizer VST3 plugin built on the Steinberg VST3 SDK 3.8.1 (MIT) and VSTGUI.
